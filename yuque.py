@@ -163,30 +163,53 @@ class Yuque:
             self._set_init_error("未设置语雀 base_url")
             return
 
-        # request
-        self._token = config.get("token")
-        self._session = config.get("session")
+        # 支持完整 Cookie（推荐方式）
+        raw_cookie = config.get("cookie")
+        if raw_cookie:
+            # 解析完整 Cookie 字符串
+            cookie_dict = {}
+            for item in raw_cookie.split(';'):
+                item = item.strip()
+                if '=' in item:
+                    key, value = item.split('=', 1)
+                    cookie_dict[key.strip()] = value.strip()
 
-        if self._token is None or self._session is None:
-            self._set_init_error(
-                "未设置语雀 Token 或 Session，请设置环境变量 YUQUE_TOKEN 和 YUQUE_SESSION"
+            # 设置所有 cookies
+            self._requestSession = requests.session()
+            self._requestSession.headers = {
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36",
+                "Content-Type": "application/json",
+            }
+            self._requestSession.cookies.update(cookie_dict)
+
+            # 提取必要的 token 和 session（兼容新版语雀可能移除 _yuque_session）
+            self._token = cookie_dict.get("yuque_ctoken", "")
+            self._session = cookie_dict.get("_yuque_session", "")
+        else:
+            # 兼容旧方式：使用分开的 token 和 session
+            self._token = config.get("token")
+            self._session = config.get("session")
+
+            if self._token is None or self._session is None:
+                self._set_init_error(
+                    "未设置语雀 Token 或 Session，请设置环境变量 YUQUE_TOKEN 和 YUQUE_SESSION"
+                )
+                return
+
+            if not self._token or not self._session:
+                self._set_init_error(
+                    "语雀 Token 或 Session 为空，请检查环境变量配置或 .env 文件"
+                )
+                return
+
+            self._requestSession = requests.session()
+            self._requestSession.headers = {
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36",
+                "Content-Type": "application/json",
+            }
+            self._requestSession.cookies.update(
+                {"yuque_ctoken": self._token, "_yuque_session": self._session}
             )
-            return
-
-        if not self._token or not self._session:
-            self._set_init_error(
-                "语雀 Token 或 Session 为空，请检查环境变量配置或 .env 文件"
-            )
-            return
-
-        self._requestSession = requests.session()
-        self._requestSession.headers = {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36",
-            "Content-Type": "application/json",
-        }
-        self._requestSession.cookies.update(
-            {"yuque_ctoken": self._token, "_yuque_session": self._session}
-        )
 
         if not self._test():
             if not self.init_error:
@@ -248,14 +271,23 @@ class Yuque:
         return books
 
     def _build_export_headers(self) -> dict:
-        return {
+        headers = {
             "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36",
             "content-type": "application/json",
             "accept": "application/json",
             "referer": self.base_url,
-            "yuque_ctoken": self._token,
-            "_yuque_session": self._session,
         }
+
+        # 如果有完整 Cookie，直接从 cookies 中取（兼容新版语雀可能移除 _yuque_session）
+        if hasattr(self, '_requestSession'):
+            headers["yuque_ctoken"] = self._requestSession.cookies.get("yuque_ctoken", "")
+            headers["_yuque_session"] = self._requestSession.cookies.get("_yuque_session", "")
+        else:
+            # 兼容旧方式
+            headers["yuque_ctoken"] = self._token
+            headers["_yuque_session"] = self._session
+
+        return headers
 
     def _is_unpublished_export(self, response) -> bool:
         try:
